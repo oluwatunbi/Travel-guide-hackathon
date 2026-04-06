@@ -1,0 +1,10 @@
+azure-identity
+openai>=1.108.1
+python-dotenv
+langchain-text-splitters
+rich
+agent-framework
+agent-framework-orchestrations
+agent-framework-devui
+pydantic
+requests
