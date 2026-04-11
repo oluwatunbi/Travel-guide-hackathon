@@ -189,7 +189,7 @@ def get_room_rate(
             rates_summary.append(
                 f"rate_number: {index}, "
                 f"\nroom_name: {room['name']}, "
-             
+            
             )
         return "\n\n".join(rates_summary)
     except Exception as e:
