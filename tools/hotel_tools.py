@@ -11,174 +11,213 @@ from agent_framework import Agent, tool
 from pydantic import Field
 
 BASE_URL = "https://api.duffel.com"
+TIMEOUT = 120 # Set a longer timeout for hotel search
 
+#build the guest list for the hotel search
+def build_guest(adult: int, child: int = None, age: int = None) -> list[dict]:
+    """Build a list of guests for the hotel search."""
+    guests = []
 
-def _extract_error_message(response: requests.Response) -> str:
-    """Return a readable API error message from JSON or plain-text responses."""
-    try:
-        payload = response.json()
-        if isinstance(payload, dict):
-            errors = payload.get("errors")
-            if isinstance(errors, list) and errors:
-                first = errors[0]
-                if isinstance(first, dict):
-                    title = first.get("title", "")
-                    message = first.get("message", "")
-                    detail = first.get("detail", "")
-                    parts = [p for p in [title, message, detail] if p]
-                    if parts:
-                        return " - ".join(parts)
-            message = payload.get("message")
-            if isinstance(message, str) and message:
-                return message
-        return json.dumps(payload)
-    except Exception:
-        return response.text.strip() or "No error details returned by API"
+    for _ in range(adult):
+        guests.append({"type": "adult"})
 
-def get_coordinates(city: str) -> dict | None:
-    """Get the coordinates of a city using the OpenStreetMap Nominatim API."""
+    if child and age:
+        for _ in range(child):
+            guests.append({"type": "child", "age": age})
+
+    return guests
+
+# Get city coordinate using open street map api
+def get_city_coordinates(city: str) -> dict:
+    """Get the latitude and longitude of a city using the open street map API"""
     try:
         response = requests.get(
             "https://nominatim.openstreetmap.org/search",
-            params={"q": city, "format": "json","limit": 1},
-            headers = {"User-Agent": "TravelGuideApp/1.0"}
+            params = {
+                "q": city,
+                "format": "json",
+                "limit": 1
+            },
+            headers = {
+                "User-Agent": "HotelSearchAgent/1.0"
+            },
+            timeout = 50
         )
-        response.raise_for_status()
-        data = response.json()
 
-        if data:
-            return {"lat": data[0]["lat"], "lon": data[0]["lon"]}
-        else:
+        if response.status_code != 200:
             return None
-    except Exception as e:
-        print(f"An error occurred while fetching coordinates: {str(e)}")
+        results = response.json()
+        if not results:
+            return None
+        
+        best_match = results[0]
+        return {
+            "latitude": float(best_match["lat"]),
+            "longitude": float(best_match["lon"]),
+            "display_name": best_match["display_name"]
+        }
+    
+    except Exception as e:  
         return None
 
-@tool
-def search_hotels(
-        city: Annotated[str, Field(description = "The city where the hotel is located e.g New York")],
-        check_in_date: Annotated[str, Field(description = "The check-in date for the hotel in YYYY-MM-DD format")],
-        check_out_date: Annotated[str, Field(description = "The check-out date for the hotel in YYYY-MM-DD format")],
-        adults: Annotated[int, Field(description = "The number of adult guests")],
-        children_ages: Annotated[list[int], Field(description = "A list of ages of the child guests less than 18", default=list)] ,
-        max_budget: Annotated[float, Field(description = "The maximum budget for the hotel stay in USD")],
-        free_cancellation_only: Annotated[bool, Field(description = "only show hotels that offer free cancellation")] = False,
-        room: Annotated[int, Field(description = "The number of rooms required")] = 1,
-   )-> str:
-    """Search hotels via duffel API"""
-    try:
-        auth_header = Duffel_Header.get("Authorization", "")
-        if not auth_header or auth_header.strip().lower() in {"bearer", "bearer none"}:
-            return "Duffel API token is missing. Set Duffel_Token in your .env file and try again."
 
-        """Convert the city name to coordinates"""
-        print(f"Getting coordinates for {city}...")
-        coordination = get_coordinates(city)
-        if not coordination:
-            return f"Could not fetch coordinates for {city}. Please check the city name and try again."
-        
-        """build a guest list based on the number of adults and rooms required"""
-        guests = [{"type": "adult"} for _ in range(adults)]
-        for age in children_ages:
-            guests.append({"type": "child", "age": age})
-        
-        # Build payload — only fields accepted by Duffel Stays API.
-        # max_budget and free_cancellation are not API fields; they are
-        # applied as client-side filters on the results below.
+@tool 
+def search_hotels(
+    check_in: Annotated[str, Field(description="Check-in date in YYYY-MM-DD format")],
+    check_out: Annotated[str, Field(description="Check-out date in YYYY-MM-DD format")],
+    adult: Annotated[int, Field(description="Number of adults")],
+    child: Annotated[int, Field(description="Number of children")],
+    age: Annotated[int, Field(description="Age of the children")],
+    room: Annotated[int, Field(description="Number of rooms needed")],
+    city: Annotated[str, Field(description="City to search for hotels")],
+    max_budget: Annotated[float, Field(description="Maximum budget for the hotel stay")] = None,
+    
+) -> str:
+    
+    """
+      Search for hotels based on location, check-in/check-out dates, and number of guests.
+    """
+    try:
+        guests = build_guest(
+            adult=adult,
+            child=child,
+            age=age
+        )
+
+        #get city coordinates
+        coordinates = get_city_coordinates(city)
+        if not coordinates:
+            return f"Could not find coordinates for city: {city}"
+        latitude = coordinates["latitude"]
+        longitude = coordinates["longitude"]
+
+        #build payload for the hotel search
         payload = {
             "data": {
-                "rooms": room,
-                "check_in_date": check_in_date,
-                "check_out_date": check_out_date,
-                "guests": guests,
+                "check_in_date": check_in,
+                "check_out_date": check_out,
                 "location": {
-                    "radius": 5,
+                    "radius": 1,
                     "geographic_coordinates": {
-                        "longitude": float(coordination["lon"]),
-                        "latitude": float(coordination["lat"])
+                        "latitude": latitude,
+                        "longitude": longitude
                     }
-                }
+                },
+                "rooms": room,
+                "guests": guests
             }
         }
 
-        #Call the duffel API to search for hotels
-        response = requests.post(f"{BASE_URL}/stays/search", 
-                                 headers=Duffel_Header, 
-                                 json=payload,
-                                 timeout=30)
+        #Search for hotels using the Duffel API
+        response = requests.post(
+            f"{BASE_URL}/stays/search",
+            headers=Duffel_Header,
+            json=payload,
+            timeout=TIMEOUT
+        )
+
+        #check if the response is successful
+        if not response.ok:
+            return f"Failed to search for hotels: {response.status_code} - {response.text}"
         
-        #parse result
-        if response.ok:
-            data = response.json()
-            hotels = data.get("data", {}).get("results", [])
+        results = response.json()
 
-            # Apply client-side filters
-            if max_budget:
-                hotels = [
-                    h for h in hotels
-                    if float(h.get("cheapest_rate_total_amount", max_budget + 1)) <= max_budget
-                ]
-            if free_cancellation_only:
-                hotels = [h for h in hotels if h.get("free_cancellation", False)]
+        stay = results.get("data", {}).get("results", [])
+        if not stay:
+            return f"No hotels found for the specified criteria in {city}."
+        print(f"Found {len(stay)} hotels in {city} for the specified criteria.")
+        
+        #create a summary of the hotel search results
+        stay_summary = []
+        
+        #filter hotels based on the maximum budget if provided
+        if max_budget is not None:
+            stay_within_budget =[
+                s for s in stay
+                if float(s["cheapest_rate_total_amount"]) <= max_budget
+            ] 
+        
+        if not stay_within_budget:
+            return f"No hotels found within  the specified budget"
+        
+        stay = stay_within_budget
 
-            if not hotels:
-                return f"No hotels found in {city} matching your filters."
-
-            lines = [f"Found {len(hotels)} hotels in {city}:", "-" * 40]
-            for h in hotels[:5]:
-                lines.append(
-                    "\n".join([
-                        f"Hotel     : {h.get('name', 'N/A')}",
-                        f"Rating    : {h.get('rating', 'N/A')}",
-                        f"Price     : {h.get('cheapest_rate_total_amount', 'N/A')} {h.get('cheapest_rate_currency', '')}",
-                        f"Cancel    : {'Free' if h.get('free_cancellation') else 'Non-refundable'}",
-                        "-" * 40,
-                    ])
-                )
-            return "\n".join(lines)
-        else:
-            api_error = _extract_error_message(response)
-            if response.status_code == 401:
-                return (
-                    "Failed to fetch hotels: unauthorized (401). "
-                    "Check that Duffel_Token is valid and matches the correct environment (test vs live). "
-                    f"API details: {api_error}"
-                )
-            if response.status_code == 403:
-                return (
-                    "Failed to fetch hotels: forbidden (403). "
-                    "Your API key is authenticated but does not have permission for this endpoint "
-                    "(often missing Stays API access or using the wrong account/environment). "
-                    f"API details: {api_error}"
-                )
-            return (
-                f"Failed to fetch hotels for {city}. "
-                f"Duffel returned {response.status_code}: {api_error}"
+        for index, hotels in enumerate(stay[:5], start = 1):
+            stay_summary.append(
+                f"hotel_number: {index}, "
+                f"\nsearch_id: {hotels['id']}, "
+                f"\nHotel_name: {hotels['accommodation']['name']}, "
+                f"\ndescription: {hotels['accommodation']['description']}"
             )
+
+        return "\n\n".join(stay_summary)
     
     except Exception as e:
-        print(f"An error occurred while searching for hotels: {str(e)}")
         return f"An error occurred while searching for hotels: {str(e)}"
     
+@tool
+def get_room_rate(
+    hotel_id: Annotated[str, Field(description="The ID of the hotel to get the room rate for")],
+)-> str:
+    """Get the room rate for a specific hotel using the Duffel API.""" 
+    try:
+        response = requests.post(
+            f"{BASE_URL}/stays/search_results/{hotel_id}/actions/fetch_all_rates",
+            headers=Duffel_Header,
+            timeout=TIMEOUT            
+        )
+
+        if not response.ok:
+            return f"Failed to get room rate: {response.status_code} - {response.text}"
+        results = response.json()
+
+        accommodation = results.get("data", {}).get("accommodation", {})
+
+        if not accommodation:
+            return f"No rates found for hotel ID: {hotel_id}"
+        
+        rooms = accommodation.get("rooms", [])
+        if not rooms:
+            return f"No rates found for hotel ID: {hotel_id}"
+        
+        rates_summary = []
+
+        for index, room in enumerate(rooms, start = 1):
+
+            
+
+            rates_summary.append(
+                f"rate_number: {index}, "
+                f"\nroom_name: {room['name']}, "
+             
+            )
+        return "\n\n".join(rates_summary)
+    except Exception as e:
+        return f"An error occurred while getting room rates: {str(e)}"
+
+
 if __name__ == "__main__":
+    print("Testing hotel search tool...")
+
     result = search_hotels(
-        city = "Paris",
-        check_in_date = "2024-10-01",
-        check_out_date = "2024-10-05",
-        adults = 2,
-        children_ages = [5, 8],
-        max_budget = 500,
-        free_cancellation_only = True,
-        room = 1
-    )
-    print(result)
+        check_in="2026-05-01",
+        check_out="2026-05-05",
+        adult=1,
+        child=0,
+        age=0,
+        room="1",
+        city="london",
+        max_budget=5000
+    ) 
+    print(result) 
+    hotel_id = result.split("search_id: ")[1].split(",")[0].strip()
+    print(f"Extracted hotel ID: {hotel_id}")
+
+    rate_result = get_room_rate(hotel_id=hotel_id)
+    print(rate_result)
+
+    
 
 
+    
 
-
-
-
-
-                        
-
-      

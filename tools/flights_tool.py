@@ -66,7 +66,7 @@ def search_flights(
     departure_date: Annotated[str, Field(description="Departure date YYYY-MM-DD e.g 2026-06-01")],
     adults: Annotated[int, Field(description="Number of adult passengers")],
     max_budget: Annotated[float, Field(description="Maximum budget in USD")],
-    return_date: Annotated[str, Field(description="Return date YYYY-MM-DD e.g 2026-06-10")] = None,\
+    return_date: Annotated[str, Field(description="Return date YYYY-MM-DD e.g 2026-06-10")] = None,
     children_ages: Annotated[list[int], Field(description="A list of ages of the child passengers less than 18", default=list)] = None,
     cabin_class: Annotated[str, Field(description="The cabin class for the flight e.g economy, business, first")] = "economy",
 ) -> str:
