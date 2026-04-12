@@ -183,17 +183,112 @@ def get_room_rate(
         rates_summary = []
 
         for index, room in enumerate(rooms, start = 1):
-
             
-
-            rates_summary.append(
+           rates_summary.append(
                 f"rate_number: {index}, "
-                f"\nroom_name: {room['name']}, "
-            
+                f"\nroom_name: {room['name']}, "           
             )
+           rate = room.get("rates", [])
+           rates_summary.append(
+                f"\nrate_id: {rate[0]['id']}, "
+           )
+
+
         return "\n\n".join(rates_summary)
     except Exception as e:
         return f"An error occurred while getting room rates: {str(e)}"
+    
+def final_quote(
+        rate_id: Annotated[str, Field(description="The ID of the rate to get the final quote for")],
+) -> str:
+    """Get the final quote to confirm if the hotel rate is still available,
+      and the price is the same as the initial search."""
+    try:
+        response = requests.post(
+            f"{BASE_URL}/stays/quotes",
+            headers = Duffel_Header,
+            json = {
+                "data": {
+                    "rate_id": rate_id
+                }
+            },
+            timeout=TIMEOUT
+        )
+
+        if not response.ok:
+            return f"Failed to get final quote: {response.status_code} - {response.text}"
+        
+        results = response.json()
+        quote = results.get("data", {}).get("accommodation", {})
+        
+        if not quote:
+            return f"No quote found for rate ID: {rate_id}"
+
+        quote_summary = []
+
+        for index, room in enumerate(quote.get("rooms", []), start = 1):
+            quote_summary.append(
+                f"quote_number: {index},"
+                f"\nroom_name: {room['name']}, "
+            )
+
+            rate = room.get("rates", [])
+            quote_summary.append(
+                f"\nrate_id: {rate[0]['id']},"
+                f"\nrate_amount: {rate[0]['total_amount']},"
+                f"\nrate_currency: {rate[0]['total_currency']}"
+            )
+
+        return "\n\n".join(quote_summary)      
+
+    except Exception as e:
+        return f"An error occurred while getting the final quote: {str(e)}"
+
+def confirm_booking(
+        qoute_id: Annotated[str, Field(description="The ID of the quote to confirm the booking for")],
+        given_name: Annotated[str, Field(description="The given name of the guest")],
+        family_name: Annotated[str, Field(description="The family name of the guest")],
+        email: Annotated[str, Field(description="The email address of the guest")],
+        phone_number: Annotated[str, Field(description="The phone number of the guest")],
+        born_on: Annotated[str, Field(description="The date of birth of the guest in YYYY-MM-DD format")]  
+    ) -> str:
+    """Confirm the booking for a specific quota in duffel API"""
+    try:
+        response = requests.post(
+            f"{BASE_URL}/stays/bookings/create",
+            headers = Duffel_Header,
+            json = {
+                "data": {
+                    "quote_id": qoute_id,
+                    "phone_number":phone_number,
+                    "guest": [
+                        {
+                            "given_name": given_name,
+                            "family_name": family_name,
+                            "born_on": born_on
+                        }
+                    ],
+                    "email": email,
+                    "stay_special_requests": "2pm early check-in required",
+                    "phone_number": phone_number               
+                }
+            },
+            timeout=TIMEOUT
+        )
+
+        if not response.ok:
+            return f"Failed to confirm booking: {response.status_code} - {response.text}"
+        
+        results = response.json()
+        booking = results.get("data", {})
+
+        
+
+    except Exception as e:
+        return f"An error occurred while making the final booking: {str(e)}"
+
+
+
 
 
 if __name__ == "__main__":
@@ -215,6 +310,13 @@ if __name__ == "__main__":
 
     rate_result = get_room_rate(hotel_id=hotel_id)
     print(rate_result)
+
+    rate_id = rate_result.split("rate_id: ")[1].split(",")[0].strip()
+    print(f"Extracted rate ID: {rate_id}")
+
+    final_quote_result = final_quote(rate_id=rate_id)
+    print(final_quote_result)
+
 
     
 
