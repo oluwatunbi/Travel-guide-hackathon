@@ -197,7 +197,8 @@ def get_room_rate(
         return "\n\n".join(rates_summary)
     except Exception as e:
         return f"An error occurred while getting room rates: {str(e)}"
-    
+
+@tool    
 def final_quote(
         rate_id: Annotated[str, Field(description="The ID of the rate to get the final quote for")],
 ) -> str:
@@ -219,22 +220,30 @@ def final_quote(
             return f"Failed to get final quote: {response.status_code} - {response.text}"
         
         results = response.json()
+        get_quote_id = results.get("data", {})
         quote = results.get("data", {}).get("accommodation", {})
         
         if not quote:
             return f"No quote found for rate ID: {rate_id}"
 
         quote_summary = []
-
+        
+        #Get quote id use in the bookings
+        quote_summary.append(
+            f"quote_id: {get_quote_id['id']}, "
+        )
+        
+        #Get the quote details and return a summary
         for index, room in enumerate(quote.get("rooms", []), start = 1):
             quote_summary.append(
-                f"quote_number: {index},"
+                f"\nquote_number: {index},"
                 f"\nroom_name: {room['name']}, "
             )
 
             rate = room.get("rates", [])
             quote_summary.append(
                 f"\nrate_id: {rate[0]['id']},"
+                f"\n expire_at: {rate[0]['expires_at']},"
                 f"\nrate_amount: {rate[0]['total_amount']},"
                 f"\nrate_currency: {rate[0]['total_currency']}"
             )
@@ -244,6 +253,7 @@ def final_quote(
     except Exception as e:
         return f"An error occurred while getting the final quote: {str(e)}"
 
+@tool
 def confirm_booking(
         qoute_id: Annotated[str, Field(description="The ID of the quote to confirm the booking for")],
         given_name: Annotated[str, Field(description="The given name of the guest")],
@@ -255,13 +265,12 @@ def confirm_booking(
     """Confirm the booking for a specific quota in duffel API"""
     try:
         response = requests.post(
-            f"{BASE_URL}/stays/bookings/create",
+            f"{BASE_URL}/stays/bookings",
             headers = Duffel_Header,
             json = {
                 "data": {
                     "quote_id": qoute_id,
-                    "phone_number":phone_number,
-                    "guest": [
+                    "guests": [
                         {
                             "given_name": given_name,
                             "family_name": family_name,
@@ -282,13 +291,30 @@ def confirm_booking(
         results = response.json()
         booking = results.get("data", {})
 
+        if not booking:
+            return f"No booking details found for quote ID: {qoute_id}"
+        
+        booking_details = booking.get("accommodation", {}).get("location", {})
+
+        if not booking_details:
+            return f"No booking details found for quote ID: {qoute_id}"
+
+        # get the booking details and return a summary
+        booking_summary = []
+        booking_summary.append(
+            f"Here are summary"
+            f"\n reference_number: {booking['reference']},"
+            f"\n status: {booking['status']},"
+            f"\n confirmed_at: {booking['confirmed_at']},"
+            f"\n check_in_date: {booking['check_in_date']},"
+            f"\n email: {booking['email']},"
+            )
+
+        return "\n\n".join(booking_summary)
         
 
     except Exception as e:
         return f"An error occurred while making the final booking: {str(e)}"
-
-
-
 
 
 if __name__ == "__main__":
@@ -316,6 +342,24 @@ if __name__ == "__main__":
 
     final_quote_result = final_quote(rate_id=rate_id)
     print(final_quote_result)
+
+    quote_id = final_quote_result.split("quote_id: ")[1].split(",")[0].strip()
+    print(f"Extracted quote ID: {quote_id}")
+
+    booking_result = confirm_booking(
+        qoute_id=quote_id,
+        given_name="John",
+        family_name="Doe",
+        email="john@gmail.com",
+        phone_number="+447471234567",
+        born_on="1990-01-01"
+    )
+    print(booking_result)
+
+
+
+
+    
 
 
     
